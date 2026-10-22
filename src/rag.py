@@ -1,0 +1,174 @@
+import os
+from urllib import response
+
+from dotenv import load_dotenv
+from langchain_google_genai import ChatGoogleGenerativeAI
+from typer import prompt
+
+from src.retrieve import retrieve_documents
+
+
+# ---------------------------------------------------------
+# Environment
+# ---------------------------------------------------------
+
+load_dotenv()
+
+
+# ---------------------------------------------------------
+# Configuration
+# ---------------------------------------------------------
+
+GEMINI_MODEL = "gemini-3.8-flash"
+
+
+# ---------------------------------------------------------
+# 1. Create LLM
+# ---------------------------------------------------------
+
+def get_llm():
+    api_key = os.getenv("GOOGLE_API_KEY")
+
+    if not api_key:
+        raise ValueError(
+            "GOOGLE_API_KEY was not found. "
+            "Add it to your .env file."
+        )
+
+    return ChatGoogleGenerativeAI(
+        model=GEMINI_MODEL,
+        google_api_key=api_key,
+    )
+
+
+# ---------------------------------------------------------
+# 2. Build context from retrieved documents
+# ---------------------------------------------------------
+
+def build_context(documents):
+    context_parts = []
+
+    for document in documents:
+        source = os.path.basename(
+            document.metadata.get("source", "Unknown")
+        )
+
+        context_parts.append(
+            f"Source: {source}\n"
+            f"{document.page_content}"
+        )
+
+    return "\n\n---\n\n".join(context_parts)
+
+
+# ---------------------------------------------------------
+# 3. Build grounded RAG prompt
+# ---------------------------------------------------------
+
+def build_prompt(question, context):
+    return f"""
+You are a project documentation assistant.
+
+Answer the user's question using only the information
+provided in the project documentation below.
+
+Rules:
+- Do not use outside knowledge.
+- Do not invent missing information.
+- If the documentation does not contain enough information,
+  say: "I don't have enough information in the project documents."
+- Keep the answer clear and concise.
+
+PROJECT DOCUMENTATION:
+
+{context}
+
+USER QUESTION:
+
+{question}
+
+ANSWER:
+""".strip()
+
+
+# ---------------------------------------------------------
+# 4. Generate RAG answer
+# ---------------------------------------------------------
+
+def ask_rag(question):
+    documents = retrieve_documents(question)
+
+    if not documents:
+        return {
+            "answer": "I don't have enough information in the project documents.",
+            "sources": [],
+        }
+
+    context = build_context(documents)
+    prompt = build_prompt(question, context)
+
+    llm = get_llm()
+
+    try:
+        response = llm.invoke(prompt)
+        answer = response.text
+    except Exception as e:
+        print(f"Gemini API error: {e}")
+        return {
+            "answer": (
+                "The AI service is temporarily unavailable. "
+                "Please try again shortly."
+            ),
+            "sources": [],
+        }
+
+    not_enough_information = (
+        "I don't have enough information in the project documents."
+        in answer
+    )
+
+    if not_enough_information:
+        sources = []
+    else:
+        sources = sorted(
+            {
+                os.path.basename(
+                    document.metadata.get("source", "Unknown")
+                )
+                for document in documents
+            }
+        )
+
+    return {
+        "answer": answer,
+        "sources": sources,
+    }
+
+
+# ---------------------------------------------------------
+# Test complete RAG pipeline
+# ---------------------------------------------------------
+
+def main():
+    question = input("Ask a question: ").strip()
+
+    if not question:
+        print("Question cannot be empty.")
+        return
+
+    result = ask_rag(question)
+
+    print("\nANSWER:")
+    print(result["answer"])
+
+    print("\nSOURCES:")
+
+    if result["sources"]:
+        for source in result["sources"]:
+            print(f"- {source}")
+    else:
+        print("- None")
+
+
+if __name__ == "__main__":
+    main()
