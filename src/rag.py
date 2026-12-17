@@ -1,4 +1,5 @@
 import os
+import re
 from urllib import response
 
 from dotenv import load_dotenv
@@ -47,18 +48,23 @@ def get_llm():
 
 def build_context(documents):
     context_parts = []
+    source_map = {}
 
-    for document in documents:
+    for i, document in enumerate(documents, start=1):
+        chunk_id = f"D{i}"
         source = os.path.basename(
             document.metadata.get("source", "Unknown")
         )
 
+        source_map[chunk_id] = source
+
         context_parts.append(
+            f"[{chunk_id}]\n"
             f"Source: {source}\n"
             f"{document.page_content}"
         )
 
-    return "\n\n---\n\n".join(context_parts)
+    return "\n\n---\n\n".join(context_parts), source_map
 
 
 # ---------------------------------------------------------
@@ -69,22 +75,23 @@ def build_prompt(question, context):
     return f"""
 You are a project documentation assistant.
 
-Answer the user's question using only the information
-provided in the project documentation below.
+Answer using only the supplied project documentation.
 
 Rules:
 - Do not use outside knowledge.
 - Do not invent missing information.
+- Answer only when the documentation provides sufficient evidence.
+- Cite supporting chunks using their exact IDs, such as [D1].
+- Place citations next to the claims they support.
+- Never invent citation IDs.
 - If the documentation does not contain enough information,
-  say: "I don't have enough information in the project documents."
-- Keep the answer clear and concise.
+  respond exactly:
+  I don't have enough information in the project documents.
 
 PROJECT DOCUMENTATION:
-
 {context}
 
 USER QUESTION:
-
 {question}
 
 ANSWER:
@@ -104,7 +111,7 @@ def ask_rag(question):
             "sources": [],
         }
 
-    context = build_context(documents)
+    context, source_map = build_context(documents)
     prompt = build_prompt(question, context)
 
     llm = get_llm()
@@ -122,27 +129,35 @@ def ask_rag(question):
             "sources": [],
         }
 
+        
     not_enough_information = (
-        "I don't have enough information in the project documents."
-        in answer
+    "I don't have enough information in the project documents."
+    in answer
     )
 
     if not_enough_information:
         sources = []
     else:
-        sources = sorted(
-            {
-                os.path.basename(
-                    document.metadata.get("source", "Unknown")
-                )
-                for document in documents
-            }
+        cited_ids = set(re.findall(r"\[(D\d+)\]", answer))
+        valid_ids = cited_ids.intersection(source_map)
+
+        # Remove citation IDs that do not exist in the retrieved context.
+        answer = re.sub(
+            r"\[(D\d+)\]",
+            lambda match: (
+                match.group(0)
+                if match.group(1) in source_map
+                else ""
+            ),
+            answer,
         )
 
-    return {
-        "answer": answer,
-        "sources": sources,
-    }
+        sources = sorted({
+            source_map[chunk_id]
+            for chunk_id in valid_ids
+        })
+
+    return {"answer": answer, "sources": sources}
 
 
 # ---------------------------------------------------------
