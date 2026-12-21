@@ -182,7 +182,7 @@ Questions unrelated to the project or unsupported by its documentation should re
 
 ## Current Limitations
 
-This project is still under development. Its current limitations include:
+This project is for base knowledge learning only. Its current limitations include:
 
 - **Retrieval accuracy:** Semantic similarity does not guarantee that a retrieved chunk contains the answer.
 - **Fixed retrieval count:** The retriever currently uses a fixed top-5 retrieval setting.
